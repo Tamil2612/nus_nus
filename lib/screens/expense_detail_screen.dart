@@ -38,7 +38,7 @@ class _MemberExpenseCategorySelectorState
   @override
   void initState() {
     super.initState();
-    _selected = widget.originalCategoryId;
+    _selected = null;
     _load();
   }
 
@@ -49,9 +49,10 @@ class _MemberExpenseCategorySelectorState
           expenseId: widget.expenseId,
           uid: widget.uid);
       if (!mounted) return;
-      setState(() => _selected = value ?? widget.originalCategoryId);
+      setState(() => _selected = value);
     } catch (_) {
-      // Keep original category as a usable fallback.
+      // A failed private lookup must not reveal the shared expense category.
+      if (mounted) setState(() => _selected = null);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -130,11 +131,10 @@ class _MemberExpenseCategorySelectorState
                   childAspectRatio: 0.88,
                   children: [
                     _tile(
-                        label: 'Original',
-                        icon: Icons.auto_awesome_rounded,
-                        selected: _selected == widget.originalCategoryId,
-                        onTap: () =>
-                            Navigator.pop(dialogContext, '__original__')),
+                        label: 'Uncategorized',
+                        icon: Icons.label_off_rounded,
+                        selected: _selected == null,
+                        onTap: () => Navigator.pop(dialogContext, '__uncategorized__')),
                     ...ExpenseCategory.all.map((cat) => _tile(
                         label: cat.label,
                         icon: cat.icon,
@@ -154,8 +154,8 @@ class _MemberExpenseCategorySelectorState
       ),
     );
     if (!mounted || picked == null || picked == '__cancel__') return;
-    final value = picked == '__original__' ? null : picked;
-    final optimistic = value ?? widget.originalCategoryId;
+    final value = picked == '__uncategorized__' ? null : picked;
+    final optimistic = value;
     setState(() {
       _selected = optimistic;
       _saving = true;
@@ -172,8 +172,7 @@ class _MemberExpenseCategorySelectorState
           content: Text('Your category was saved.')));
     } catch (error) {
       if (!mounted) return;
-      setState(() => _selected =
-          _selected); // retain optimistic choice; reload authoritative value below
+      // Reload the authoritative value after a failed optimistic save.
       messenger.showSnackBar(SnackBar(
           behavior: SnackBarBehavior.floating,
           content: Text('Could not save category: $error')));
@@ -229,7 +228,7 @@ class _MemberExpenseCategorySelectorState
                     Text(
                         _loading
                             ? 'Loading category...'
-                            : (cat?.label ?? 'Original category'),
+                            : (cat?.label ?? 'Uncategorized'),
                         style: TextStyle(
                             color: AppColors.ink,
                             fontSize: 14.sp,
