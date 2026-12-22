@@ -20,6 +20,7 @@ const genAI = new GoogleGenerativeAI(apiKey);
 // Firestore instance
 const db = admin.firestore();
 const { normalizeLookupPhone } = require('./phone_lookup');
+const { validateMemberCategoryRequest, assertMemberCanCategorize } = require('./member_category');
 const {
   ExpenseValidationError,
   normalizeExpenseInput,
@@ -355,6 +356,7 @@ exports.saveExpense = callable.https.onCall(async (data, context) => {
           isSettlement: false,
           settledBy: expense.settledBy,
           settledAmounts: {},
+          ...(expense.categoryId ? { categoryId: expense.categoryId } : {}),
           addedBy: context.auth.uid,
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
@@ -401,6 +403,7 @@ exports.saveExpense = callable.https.onCall(async (data, context) => {
         splitMap: expense.splitMap,
         isSettlement: false,
         settledBy: expense.settledBy,
+        ...(expense.categoryId ? { categoryId: expense.categoryId } : { categoryId: admin.firestore.FieldValue.delete() }),
       });
       return { success: true };
     });
@@ -415,6 +418,52 @@ exports.saveExpense = callable.https.onCall(async (data, context) => {
     }
     console.error('saveExpense failed:', error);
     throw new functions.https.HttpsError('internal', 'Could not save the expense.');
+  }
+});
+
+// A member may privately categorize only their own allocated share in a group expense.
+exports.setMemberExpenseCategory = callable.https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'Sign in to categorize your expense.');
+  }
+  const uid = context.auth.uid;
+  await assertAccountActive(uid);
+  let request;
+  try {
+    request = validateMemberCategoryRequest(data);
+  } catch (error) {
+    throw new functions.https.HttpsError('invalid-argument', error.message);
+  }
+  const { groupId, expenseId, categoryId } = request;
+  const groupRef = db.collection('groups').doc(groupId);
+  const expenseRef = groupRef.collection('expenses').doc(expenseId);
+  try {
+    await db.runTransaction(async (tx) => {
+      const groupSnap = await tx.get(groupRef);
+      const expenseSnap = await tx.get(expenseRef);
+      if (!groupSnap.exists || !expenseSnap.exists) {
+        throw new functions.https.HttpsError('not-found', 'Group expense not found.');
+      }
+      try {
+        assertMemberCanCategorize(groupSnap.data(), expenseSnap.data(), uid);
+      } catch (error) {
+        throw new functions.https.HttpsError(error.code, error.message);
+      }
+      const categoryRef = expenseRef.collection('memberCategories').doc(uid);
+      if (categoryId === null) {
+        tx.delete(categoryRef);
+      } else {
+        tx.set(categoryRef, {
+          categoryId,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+    });
+    return { success: true };
+  } catch (error) {
+    if (error instanceof functions.https.HttpsError) throw error;
+    console.error('setMemberExpenseCategory failed:', error);
+    throw new functions.https.HttpsError('internal', 'Could not save your category.');
   }
 });
 

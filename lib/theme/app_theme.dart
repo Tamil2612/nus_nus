@@ -13,6 +13,14 @@ class AppTheme {
         brightness: Brightness.dark,
       ),
       fontFamily: 'Roboto',
+      // Keep feedback placement consistent across every screen.
+      snackBarTheme: const SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppColors.inkSoft,
+        contentTextStyle: TextStyle(color: AppColors.paper),
+        actionTextColor: AppColors.brassSoft,
+        elevation: 6,
+      ),
       // Input fields sit on a light "paper" fill regardless of the app's
       // overall dark theme, so force dark text/cursor here rather than
       // letting them inherit the dark-theme's light on-surface color.
