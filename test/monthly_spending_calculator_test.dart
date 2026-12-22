@@ -43,6 +43,30 @@ void main() {
     expect(result.byCategory, {'food': 120});
   });
 
+  test('shared expense without a private override is uncategorized, not shared category', () {
+    final group = Group(
+      id: 'g1', name: 'Flatmates', ownerId: 'uid-payer', members: [me, payer],
+      expenses: [Expense(id: 'e1', desc: 'Groceries', amount: 300, payerId: 2,
+        splitMap: {1: 120, 2: 180}, categoryId: 'shopping',
+        createdAt: DateTime(2026, 11, 4))],
+    );
+    final result = MonthlySpendingCalculator.calculate(
+      groups: [group], uid: 'uid-me', month: month, currency: 'AED');
+    expect(result.byCategory, {'uncategorized': 120});
+  });
+
+  test('ignores archived linked members', () {
+    final archived = Person(id: 1, name: 'Me', color: Colors.blue,
+      linkedUserId: 'uid-me', archived: true);
+    final group = Group(id: 'g1', name: 'Flatmates', ownerId: 'uid-payer',
+      members: [archived, payer], expenses: [Expense(id: 'e1', desc: 'Groceries',
+        amount: 300, payerId: 2, splitMap: {1: 120, 2: 180},
+        createdAt: DateTime(2026, 11, 4))]);
+    final result = MonthlySpendingCalculator.calculate(
+      groups: [group], uid: 'uid-me', month: month, currency: 'AED');
+    expect(result.total, 0);
+  });
+
   test('excludes settlements and other months, and does not convert other currencies', () {
     final aedGroup = Group(
       id: 'g1', name: 'Flatmates', ownerId: 'uid-payer',
