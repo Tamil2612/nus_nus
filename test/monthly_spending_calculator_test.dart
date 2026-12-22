@@ -27,7 +27,7 @@ void main() {
     expect(result.total, 120);
   });
 
-  test('uses the member's private category for a shared expense', () {
+  test("uses the member's private category for a shared expense", () {
     final group = Group(
       id: 'g1', name: 'Flatmates', ownerId: 'uid-payer',
       members: [me, payer],
