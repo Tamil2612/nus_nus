@@ -20,6 +20,7 @@ const genAI = new GoogleGenerativeAI(apiKey);
 // Firestore instance
 const db = admin.firestore();
 const { normalizeLookupPhone } = require('./phone_lookup');
+const { validateMemberCategoryRequest, assertMemberCanCategorize } = require('./member_category');
 const {
   ExpenseValidationError,
   normalizeExpenseInput,
@@ -427,15 +428,13 @@ exports.setMemberExpenseCategory = callable.https.onCall(async (data, context) =
   }
   const uid = context.auth.uid;
   await assertAccountActive(uid);
-  const groupId = typeof data.groupId === 'string' ? data.groupId.trim() : '';
-  const expenseId = typeof data.expenseId === 'string' ? data.expenseId.trim() : '';
-  const categoryId = data.categoryId == null ? null : data.categoryId;
-  const allowed = ['food','transport','shopping','rent','bills','entertainment','health','education','other'];
-  if (!groupId || groupId.includes('/') || groupId.length > 200 ||
-      !expenseId || expenseId.includes('/') || expenseId.length > 200 ||
-      (categoryId !== null && (typeof categoryId !== 'string' || !allowed.includes(categoryId)))) {
-    throw new functions.https.HttpsError('invalid-argument', 'Invalid category request.');
+  let request;
+  try {
+    request = validateMemberCategoryRequest(data);
+  } catch (error) {
+    throw new functions.https.HttpsError('invalid-argument', error.message);
   }
+  const { groupId, expenseId, categoryId } = request;
   const groupRef = db.collection('groups').doc(groupId);
   const expenseRef = groupRef.collection('expenses').doc(expenseId);
   try {
@@ -445,18 +444,10 @@ exports.setMemberExpenseCategory = callable.https.onCall(async (data, context) =
       if (!groupSnap.exists || !expenseSnap.exists) {
         throw new functions.https.HttpsError('not-found', 'Group expense not found.');
       }
-      const group = groupSnap.data();
-      if (!Array.isArray(group.memberUids) || !group.memberUids.includes(uid)) {
-        throw new functions.https.HttpsError('permission-denied', 'You are not a member of this group.');
-      }
-      const member = (Array.isArray(group.members) ? group.members : [])
-        .find((person) => person && person.linkedUserId === uid && person.archived !== true);
-      const myShare = Number(((expenseSnap.data().splitMap || {})[String(member && member.id)]) || 0);
-      if (!member || !Number.isFinite(myShare) || myShare <= 0.005) {
-        throw new functions.https.HttpsError(
-          'permission-denied',
-          'You can only categorize an expense when you have an allocated share.',
-        );
+      try {
+        assertMemberCanCategorize(groupSnap.data(), expenseSnap.data(), uid);
+      } catch (error) {
+        throw new functions.https.HttpsError(error.code, error.message);
       }
       const categoryRef = expenseRef.collection('memberCategories').doc(uid);
       if (categoryId === null) {
