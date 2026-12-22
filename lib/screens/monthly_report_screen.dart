@@ -18,21 +18,53 @@ class MonthlyReportScreen extends StatefulWidget {
 
 class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
   DateTime _month = DateTime.now();
-  Future<Map<String, String?>> _loadOverrides(SplitProvider provider) async {
-    final uid = provider.uid;
-    if (uid == null) return {};
-    final groups = provider.groups.where((g) => !g.isPersonal);
+  String? _overrideCacheKey;
+  Future<Map<String, String?>>? _overrideFuture;
+  String? _budgetCacheKey;
+  Future<MonthlyBudget?>? _budgetFuture;
+
+  String _reportDataKey(SplitProvider provider, String uid) {
+    final monthKey = MonthlyBudget.monthKey(_month);
+    final expenseKeys = <String>[];
+    for (final group in provider.groups.where((g) => !g.isPersonal)) {
+      final member = group.members.where(
+        (p) => p.linkedUserId == uid && !p.archived,
+      );
+      if (member.isEmpty) continue;
+      final personId = member.first.id;
+      for (final expense in group.expenses) {
+        final date = expense.createdAt;
+        if (expense.isSettlement || date == null ||
+            date.year != _month.year || date.month != _month.month ||
+            (expense.splitMap[personId] ?? 0) <= 0.005) continue;
+        expenseKeys.add('${group.id}/${expense.id}');
+      }
+    }
+    expenseKeys.sort();
+    return '$uid|$monthKey|${expenseKeys.join(',')}';
+  }
+
+  Future<Map<String, String?>> _loadOverrides(
+      SplitProvider provider, String uid) async {
     final requests = <Future<MapEntry<String, String?>>>[];
-    for (final group in groups) {
-      for (final expense in group.expenses.where((e) =>
-          e.createdAt != null && e.createdAt!.year == _month.year &&
-          e.createdAt!.month == _month.month)) {
+    for (final group in provider.groups.where((g) => !g.isPersonal)) {
+      final member = group.members.where(
+        (p) => p.linkedUserId == uid && !p.archived,
+      );
+      if (member.isEmpty) continue;
+      final personId = member.first.id;
+      for (final expense in group.expenses) {
+        final date = expense.createdAt;
+        if (expense.isSettlement || date == null ||
+            date.year != _month.year || date.month != _month.month ||
+            (expense.splitMap[personId] ?? 0) <= 0.005) continue;
         requests.add(() async {
           try {
             final category = await MonthlyBudgetRepository.instance.getMemberCategory(
               groupId: group.id, expenseId: expense.id, uid: uid);
             return MapEntry('${group.id}/${expense.id}', category);
           } catch (_) {
+            // Keep the report usable when one private tag cannot be read.
             return MapEntry('${group.id}/${expense.id}', null);
           }
         }());
@@ -42,12 +74,26 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
     return {for (final entry in loaded) if (entry.value != null) entry.key: entry.value};
   }
 
+  void _ensureReportFutures(SplitProvider provider, String uid, String monthKey) {
+    final dataKey = _reportDataKey(provider, uid);
+    if (_overrideCacheKey != dataKey || _overrideFuture == null) {
+      _overrideCacheKey = dataKey;
+      _overrideFuture = _loadOverrides(provider, uid);
+    }
+    final budgetKey = '$uid|$monthKey';
+    if (_budgetCacheKey != budgetKey || _budgetFuture == null) {
+      _budgetCacheKey = budgetKey;
+      _budgetFuture = MonthlyBudgetRepository.instance.getBudget(uid, monthKey);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<SplitProvider>();
     final uid = provider.uid;
     final currency = provider.personalGroup?.currency ?? 'AED';
     final monthKey = MonthlyBudget.monthKey(_month);
+    if (uid != null) _ensureReportFutures(provider, uid, monthKey);
     return Scaffold(
       backgroundColor: AppColors.ink,
       appBar: AppBar(
@@ -58,7 +104,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
       body: uid == null
           ? const Center(child: Text('Sign in to view reports'))
           : FutureBuilder<Map<String, String?>>(
-              future: _loadOverrides(provider),
+              future: _overrideFuture,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
                   return const Center(child: Text('Could not load category details. Please try again.', style: TextStyle(color: AppColors.paper)));
@@ -73,9 +119,8 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                   currency: currency,
                   memberCategories: snapshot.data!,
                 );
-                final budgetFuture = MonthlyBudgetRepository.instance.getBudget(uid, monthKey);
                 return FutureBuilder<MonthlyBudget?>(
-                  future: budgetFuture,
+                  future: _budgetFuture,
                   builder: (context, budgetSnapshot) {
                     final budget = budgetSnapshot.data;
                     final total = spending.total;
@@ -83,8 +128,8 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                 final weekly = List<double>.filled(5, 0);
                 for (final group in provider.groups) {
                   if (group.currency.toUpperCase() != currency.toUpperCase()) continue;
-                  final mine = group.members.where((p) => p.linkedUserId == uid).toList();
-                  final myId = mine.isNotEmpty ? mine.first.id : (group.isPersonal ? 1 : null);
+                  final mine = group.members.where((p) => p.linkedUserId == uid && !p.archived).toList();
+                  final myId = mine.isNotEmpty ? mine.first.id : (group.isPersonal && group.ownerId == uid ? 1 : null);
                   if (myId == null) continue;
                   for (final expense in group.expenses) {
                     final date = expense.createdAt;
