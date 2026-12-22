@@ -32,6 +32,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
       );
       if (member.isEmpty) continue;
       final personId = member.first.id;
+      expenseKeys.add('member:${group.id}:$personId');
       for (final expense in group.expenses) {
         final date = expense.createdAt;
         if (expense.isSettlement || date == null ||
@@ -136,6 +137,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                     if (expense.isSettlement || date == null ||
                         date.year != _month.year || date.month != _month.month) continue;
                     final amount = group.isPersonal ? expense.amount : (expense.splitMap[myId] ?? 0);
+                    if (amount <= 0) continue;
                     final week = ((date.day - 1) ~/ 7).clamp(0, 4).toInt();
                     weekly[week] += amount;
                   }
