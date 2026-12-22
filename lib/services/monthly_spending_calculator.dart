@@ -34,7 +34,7 @@ class MonthlySpendingCalculator {
       // Do not silently combine currencies. The report is scoped to the
       // selected budget currency until explicit FX conversion is supported.
       if (group.currency.toUpperCase() != currency.toUpperCase()) continue;
-      final mine = group.members.where((p) => p.linkedUserId == uid).toList();
+      final mine = group.members.where((p) => p.linkedUserId == uid && !p.archived).toList();
       final myPersonId = mine.isNotEmpty
           ? mine.first.id
           : (group.isPersonal && group.ownerId == uid ? 1 : null);
